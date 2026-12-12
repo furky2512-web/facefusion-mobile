@@ -1,0 +1,57 @@
+name: Build FaceFusion Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'work/android/**'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Download matching upstream native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          API='https://api.github.com/repos/AbrahamPaulJ/facefusion-mobile/releases/tags/v0.9.0'
+          APK_URL="$(curl -fsSL "$API" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(a["browser_download_url"] for a in d["assets"] if a["name"] == "facefusion-mobile-0.9.0-release.apk"))')"
+          curl -fL "$APK_URL" -o "$RUNNER_TEMP/upstream.apk"
+          mkdir -p "$RUNNER_TEMP/native/arm64-v8a"
+          unzip -j -o "$RUNNER_TEMP/upstream.apk" 'lib/arm64-v8a/*.so' -d "$RUNNER_TEMP/native/arm64-v8a"
+          test -f "$RUNNER_TEMP/native/arm64-v8a/libffnative.so"
+          test -f "$RUNNER_TEMP/native/arm64-v8a/libc++_shared.so"
+          echo "PREBUILT_NATIVE_DIR=$RUNNER_TEMP/native" >> "$GITHUB_ENV"
+
+      - name: Build debug APK
+        working-directory: work/android
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleDebug \
+            -PprebuiltNativeDir="$PREBUILT_NATIVE_DIR" \
+            -x qnnStage
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceFusion-debug-APK
+          path: work/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
